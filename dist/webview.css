@@ -1,0 +1,400 @@
+/* src/ui/webview/styles.css */
+:root {
+  color-scheme: light dark;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  overflow: hidden;
+}
+button,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+}
+button {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+button.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  padding: 4px 14px;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vscode-widget-border, transparent);
+  background: var(--vscode-sideBarSectionHeader-background, transparent);
+  flex: 0 0 auto;
+}
+.app-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.app-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-detail {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-status {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.app-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 4px;
+}
+.conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.message {
+  display: flex;
+  width: 100%;
+}
+.message-user {
+  justify-content: flex-end;
+}
+.message-assistant,
+.message-error {
+  justify-content: flex-start;
+}
+.bubble {
+  max-width: 88%;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--vscode-widget-border, transparent);
+  background: var(--vscode-editorWidget-background);
+  overflow-wrap: anywhere;
+}
+.message-user .bubble {
+  background: var(--vscode-input-background);
+  border-color: var(--vscode-input-border, var(--vscode-widget-border, transparent));
+}
+.message-error .bubble {
+  background: transparent;
+  border-color: var(--vscode-errorForeground);
+  color: var(--vscode-errorForeground);
+}
+.text-block {
+  white-space: pre-wrap;
+}
+.is-streaming .bubble::after {
+  content: "\258d";
+  margin-left: 1px;
+  opacity: 0.6;
+}
+.message-hint {
+  margin: 8px 0;
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+.rich-text > *:first-child {
+  margin-top: 0;
+}
+.code-block {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background);
+  overflow-x: auto;
+}
+.code-block code {
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size, 12px);
+  white-space: pre;
+}
+.tool-calls {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tool-call {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+.tool-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-status[data-status=completed] {
+  color: var(--vscode-charts-green);
+}
+.tool-status[data-status=failed] {
+  color: var(--vscode-errorForeground);
+}
+.tool-status[data-status=running] {
+  color: var(--vscode-progressBar-background);
+}
+.tool-status[data-status=pending] {
+  color: var(--vscode-descriptionForeground);
+}
+.location-chip {
+  max-width: 260px;
+  padding: 0 5px;
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background);
+  color: var(--vscode-textLink-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.location-chip:hover:not(:disabled) {
+  color: var(--vscode-textLink-activeForeground);
+  text-decoration: underline;
+  background: var(--vscode-textCodeBlock-background);
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 160px;
+  padding: 24px 12px;
+  text-align: center;
+}
+.empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.empty-body {
+  margin: 0 0 8px;
+  max-width: 320px;
+  color: var(--vscode-descriptionForeground);
+}
+.notices {
+  list-style: none;
+  margin: 0;
+  padding: 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.notice {
+  padding: 4px 8px;
+  border-left: 3px solid var(--vscode-notificationsInfoIcon-foreground, var(--vscode-focusBorder));
+  border-radius: 2px;
+  background: var(--vscode-inputValidation-infoBackground, transparent);
+  font-size: 12px;
+}
+.notice-warn {
+  border-left-color: var(--vscode-editorWarning-foreground);
+  background: var(--vscode-inputValidation-warningBackground, transparent);
+}
+.notice-error {
+  border-left-color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground, transparent);
+}
+.composer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--vscode-widget-border, transparent);
+  background: var(--vscode-sideBar-background, transparent);
+}
+.composer.is-busy {
+  opacity: 0.65;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.toolbar-configs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.config-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.config-label {
+  color: var(--vscode-descriptionForeground);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.config-select {
+  max-width: 200px;
+  padding: 2px 4px;
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  border-radius: 2px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+}
+.attachment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 260px;
+  padding: 1px 3px 1px 8px;
+  border: 1px solid var(--vscode-widget-border, transparent);
+  border-radius: 10px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  font-size: 11px;
+}
+.attachment-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-remove {
+  padding: 0 4px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  line-height: 1.3;
+}
+.attachment-remove:hover:not(:disabled) {
+  background: transparent;
+  color: var(--vscode-errorForeground);
+}
+.composer-input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 180px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  resize: none;
+  overflow-y: auto;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+.composer-input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.composer-hint {
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+@media (max-width: 520px) {
+  .toolbar-actions {
+    width: 100%;
+  }
+  .config-select {
+    max-width: 150px;
+  }
+}
+/*# sourceMappingURL=webview.css.map */

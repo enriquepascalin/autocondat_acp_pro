@@ -1,0 +1,265 @@
+{
+  "name": "acp-client-pro",
+  "displayName": "ACP Client Pro",
+  "description": "OpenCode (ACP) chat for VS Code: multi-session tabs, editor context, model/effort/mode control.",
+  "version": "0.1.7",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "icon": "resources/icon.png",
+  "contributes": {
+    "commands": [
+      {
+        "command": "acpPro.openTab",
+        "title": "ACP Pro: Open Chat Tab",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "acpPro.newTab",
+        "title": "ACP Pro: New Chat Tab",
+        "icon": "$(add)"
+      },
+      {
+        "command": "acpPro.openSession",
+        "title": "ACP Pro: Open Session in New Tab",
+        "icon": "$(history)"
+      },
+      {
+        "command": "acpPro.renameSession",
+        "title": "ACP Pro: Rename Session",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "acpPro.attachFiles",
+        "title": "ACP Pro: Attach Files to Chat",
+        "icon": "$(attach)"
+      },
+      {
+        "command": "acpPro.togglePermissions",
+        "title": "ACP Pro: Toggle Auto Approve",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "acpPro.showTraffic",
+        "title": "ACP Pro: Show Agent Traffic"
+      },
+      {
+        "command": "acpPro.openSessionById",
+        "title": "ACP Pro: Open Session",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "acpPro.renameTreeSession",
+        "title": "ACP Pro: Rename Session",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "acpPro.refreshSessions",
+        "title": "ACP Pro: Refresh Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "acpPro.archiveSession",
+        "title": "ACP Pro: Archive Session",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "acpPro.unarchiveSession",
+        "title": "ACP Pro: Unarchive Session",
+        "icon": "$(inbox)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "acpPro.renameSession",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "acpPro.openSession",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "acpPro.attachFiles",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "acpPro.togglePermissions",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "navigation@4"
+        },
+        {
+          "command": "acpPro.newTab",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "navigation@5"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "acpPro.newTab",
+          "when": "editorTextFocus",
+          "group": "navigation@9"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "acpPro.renameTreeSession",
+          "when": "view == acpPro.sessions && viewItem == acpPro.session",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "acpPro.archiveSession",
+          "when": "view == acpPro.sessions && viewItem == acpPro.session",
+          "group": "2_archive@1"
+        },
+        {
+          "command": "acpPro.renameTreeSession",
+          "when": "view == acpPro.historic && viewItem == acpPro.archived",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "acpPro.unarchiveSession",
+          "when": "view == acpPro.historic && viewItem == acpPro.archived",
+          "group": "2_archive@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "acpPro.newTab",
+          "when": "view == acpPro.sessions",
+          "group": "navigation@0"
+        },
+        {
+          "command": "acpPro.refreshSessions",
+          "when": "view == acpPro.sessions || view == acpPro.historic",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "acpPro.renameSession",
+          "when": "activeWebviewPanelId == 'acpPro.chat'",
+          "group": "1_edit@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ACP Client Pro",
+      "properties": {
+        "acpPro.agentCommand": {
+          "type": "string",
+          "default": "opencode",
+          "description": "Executable that speaks ACP (default: opencode)."
+        },
+        "acpPro.agentArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "acp"
+          ],
+          "description": "Arguments passed to the agent executable."
+        },
+        "acpPro.maxLiveSessions": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Maximum number of simultaneously live agent sessions."
+        },
+        "acpPro.autoApprovePermissions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Approve agent permission requests automatically."
+        },
+        "acpPro.editorContext": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "hint",
+            "attach",
+            "off"
+          ],
+          "default": "auto",
+          "description": "auto: note active file + cursor, attach visible editors and selection. hint: note only. attach: note + active file. off: nothing."
+        },
+        "acpPro.openOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Reopen the chat tabs that were open when the workspace was last closed."
+        },
+        "acpPro.restoreSessions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Reconnect tabs to their previous sessions on startup."
+        },
+        "acpPro.activeSessionWindowDays": {
+          "type": "number",
+          "default": 7,
+          "minimum": 1,
+          "maximum": 365,
+          "description": "Sessions touched within this many days are listed under Active Sessions; older ones move to Historic."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "acpPro",
+          "title": "ACP Client Pro",
+          "icon": "media/acp-pro.svg"
+        }
+      ]
+    },
+    "views": {
+      "acpPro": [
+        {
+          "id": "acpPro.sessions",
+          "name": "Active Sessions"
+        },
+        {
+          "id": "acpPro.historic",
+          "name": "Historic"
+        },
+        {
+          "id": "acpPro.orchestrator",
+          "name": "Agent Orchestrator"
+        },
+        {
+          "id": "acpPro.workflows",
+          "name": "Workflows"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "build": "node esbuild.mjs",
+    "package": "node esbuild.mjs && npx --yes @vscode/vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.146.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "preact": "^10.24.3"
+  }
+}
