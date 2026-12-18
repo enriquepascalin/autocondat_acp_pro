@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { describe, expect, it, vi } from 'vitest';
 import { SessionHost } from '../../src/application/session-host';
 import { SessionRegistry } from '../../src/application/session-registry';
@@ -50,7 +55,13 @@ class FakeTransport implements AgentTransport {
 
   async cancel(): Promise<void> {}
 
+  readonly setConfigCalls: string[] = [];
+
   async setConfigOption(_sessionId: string, _configId: string, value: string) {
+    this.setConfigCalls.push(value);
+    if (value === 'opencode/deepseek-v4.1-flash') {
+      throw new Error('Invalid params: model not found: opencode/deepseek-v4.1-flash');
+    }
     return [{ id: 'model', name: 'Model', category: 'model', currentValue: value, options: [] }];
   }
 
@@ -79,14 +90,13 @@ class FakeTransport implements AgentTransport {
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
-const setup = (autoApprove = true, maxLiveSessions = 5) => {
+const setup = (autoApprove = true) => {
   const registry = new SessionRegistry();
   const transport = new FakeTransport();
   const host = new SessionHost({
     registry,
     transport,
     logger,
-    maxLiveSessions,
     autoApprove: () => autoApprove,
   });
   return { registry, transport, host };
@@ -108,15 +118,6 @@ describe('SessionHost', () => {
     expect(first.id).not.toBe(second.id);
     expect(registry.sessionCount).toBe(2);
     expect(registry.getSession(first.id)?.config[0]?.id).toBe('model');
-  });
-
-  it('enforces the live session limit', async () => {
-    const { host } = setup(true, 2);
-    await host.start();
-    await host.createSession('/tmp');
-    await host.createSession('/tmp');
-
-    await expect(host.createSession('/tmp')).rejects.toThrow(/limit/i);
   });
 
   it('routes session updates to the bound tab only', async () => {
@@ -178,6 +179,34 @@ describe('SessionHost', () => {
 
     expect(seen).toEqual(['req_2']);
     expect(transport.responded).toHaveLength(0);
+  });
+
+  it('recovers a rejected model value by matching the model id across providers', async () => {
+    const { host, transport, registry } = setup();
+    await host.start();
+    const session = await host.createSession('/tmp');
+    registry.updateSession(session.id, {
+      config: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          currentValue: 'opencode/deepseek-v4.1-flash-free',
+          values: [
+            { value: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek Flash (free)' },
+            { value: 'opencode-go/deepseek-v4.1-flash', name: 'DeepSeek Flash (Go)' },
+          ],
+        },
+      ],
+    });
+
+    const config = await host.setConfigOption(session.id, 'model', 'opencode/deepseek-v4.1-flash');
+
+    expect(transport.setConfigCalls).toEqual([
+      'opencode/deepseek-v4.1-flash',
+      'opencode-go/deepseek-v4.1-flash',
+    ]);
+    expect(config[0]?.currentValue).toBe('opencode-go/deepseek-v4.1-flash');
   });
 
   it('passes prompt parts through untouched', async () => {

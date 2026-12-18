@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /** Ports: the only things `application` may depend on. */
 
 export interface Logger {

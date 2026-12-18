@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { SessionId } from './ids';
 
 /** A model / effort / mode option advertised by the agent (`configOptions`). */
@@ -10,6 +15,13 @@ export interface ConfigOption {
 }
 
 export type SessionStatus = 'idle' | 'prompting' | 'replaying' | 'failed';
+
+/** Context-window usage reported by the agent (`usage_update`). */
+export interface SessionUsage {
+  readonly used: number;
+  readonly size: number;
+  readonly cost?: number;
+}
 
 /**
  * Everything the client knows about one agent session.
@@ -26,6 +38,7 @@ export interface SessionState {
   readonly customTitle: string | null;
   readonly config: readonly ConfigOption[];
   readonly status: SessionStatus;
+  readonly usage?: SessionUsage;
 }
 
 export const displayTitle = (session: SessionState): string =>

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { HostMessage, WebviewMessage } from '../protocol';
 
 /**
@@ -24,31 +29,18 @@ declare global {
   function acquireVsCodeApi(): WebviewApi;
 }
 
-const HOST_MESSAGE_TYPES: ReadonlySet<string> = new Set<HostMessage['type']>([
-  'boot',
-  'session',
-  'sessions',
-  'history',
-  'messageAppend',
-  'messageDelta',
-  'messageEnd',
-  'toolCall',
-  'attachments',
-  'permissions',
-  'busy',
-  'notice',
-]);
-
 /**
  * Structural check at the untrusted window boundary. Only the discriminant is
- * verified; the protocol guarantees the shape for a known `type`.
+ * verified: the protocol guarantees the shape for a known `type`. A whitelist
+ * here is a recurring bug source (a new message type silently dropped), so it
+ * is deliberately a plain string check.
  */
 export function isHostMessage(value: unknown): value is HostMessage {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
   const type: unknown = (value as { readonly type?: unknown }).type;
-  return typeof type === 'string' && HOST_MESSAGE_TYPES.has(type);
+  return typeof type === 'string' && type.length > 0;
 }
 
 export function createHostMessageSource(target: Window): HostMessageSource {

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { describe, expect, it } from 'vitest';
 import { SessionRegistry } from '../../src/application/session-registry';
 import { asSessionId, asTabId } from '../../src/domain/ids';

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -10,7 +15,7 @@ import { spawnAcpTransport } from './adapters/acp/acp-transport';
 import { buildEditorContext, EditorContextTracker, type ContextMode } from './adapters/vscode/editor-context';
 import type { Logger } from './ports/agent-transport';
 
-const config = () => vscode.workspace.getConfiguration('acpPro');
+const config = () => vscode.workspace.getConfiguration('aacp');
 
 const createLogger = (channel: vscode.OutputChannel): Logger => ({
   info: (message, data) => channel.appendLine(`[info] ${message}${data ? ` ${JSON.stringify(data)}` : ''}`),
@@ -36,7 +41,7 @@ const resolveAgentCommand = (configured: string): string => {
   return configured || 'opencode';
 };
 
-const ARCHIVED_KEY = 'acpPro.archived';
+const ARCHIVED_KEY = 'aacp.archived';
 
 const loadArchived = (context: vscode.ExtensionContext): Set<string> =>
   new Set(context.workspaceState.get<string[]>(ARCHIVED_KEY) ?? []);
@@ -110,12 +115,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     registry,
     transport,
     logger,
-    maxLiveSessions: config().get<number>('maxLiveSessions', 5),
     autoApprove: () => config().get<boolean>('autoApprovePermissions', true),
   });
 
   const tracker = new EditorContextTracker();
   context.subscriptions.push(tracker);
+
+  const editorStatusFor = (): { path: string; line: number; openFiles: number } | null => {
+    const snapshot = tracker.current();
+    if (snapshot === undefined) {
+      return null;
+    }
+    const relative = vscode.workspace.asRelativePath(snapshot.uri.fsPath, false);
+    const openFiles = vscode.window.visibleTextEditors.filter(editor => editor.document.uri.scheme === 'file').length;
+    return { path: relative || snapshot.uri.fsPath, line: snapshot.line, openFiles };
+  };
 
   const editorContext = () =>
     buildEditorContext(tracker.current(), {
@@ -128,7 +142,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.text = '$(comment-discussion) ACP Pro';
-  status.command = 'acpPro.openTab';
+  status.command = 'aacp.openTab';
   status.show();
   context.subscriptions.push(status);
 
@@ -137,6 +151,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       provider.refresh();
     }
   };
+
+  const pushEditorStatus = (): void => {
+    const status = editorStatusFor();
+    for (const tab of tabs.list()) {
+      tab.setEditorStatus(status);
+    }
+  };
+  context.subscriptions.push(tracker.onChange(pushEditorStatus));
 
   const newTab = async (): Promise<void> => {
     await tabs.openWithNewSession();
@@ -205,6 +227,57 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     refreshTrees();
   };
 
+  const statusTooltip = (): vscode.MarkdownString => {
+    const md = new vscode.MarkdownString();
+    md.supportThemeIcons = true;
+    md.isTrusted = true;
+    const focusedTab = tabs.focused() ?? tabs.list()[0];
+    const sessionId = focusedTab?.boundSession;
+    const session = sessionId ? registry.getSession(sessionId) : undefined;
+    if (session === undefined) {
+      md.appendMarkdown('**Autocondat ACP Client Pro**\n\nNo active session.');
+      return md;
+    }
+    const title = session.customTitle?.trim() || session.title?.trim() || String(session.id).slice(0, 12);
+    md.appendMarkdown(`**${title}**\n\n`);
+    md.appendMarkdown(`- Agent: \`${session.agentName}\`\n`);
+    md.appendMarkdown(`- Session: \`${session.id}\`\n`);
+    md.appendMarkdown(`- Workspace: \`${session.cwd}\`\n`);
+    if (session.usage !== undefined) {
+      const used = session.usage.used >= 1000 ? `${(session.usage.used / 1000).toFixed(1)}K` : String(session.usage.used);
+      const size = session.usage.size >= 1000 ? `${(session.usage.size / 1000).toFixed(1)}K` : String(session.usage.size);
+      const pct = session.usage.size > 0 ? Math.round((session.usage.used / session.usage.size) * 100) : 0;
+      md.appendMarkdown(`- Context: ${used} / ${size} (${pct}%)`);
+      if (typeof session.usage.cost === 'number') {
+        md.appendMarkdown(` · $${session.usage.cost.toFixed(3)}`);
+      }
+      md.appendMarkdown('\n');
+    }
+    const model = session.config.find((option) => option.category === 'model')?.currentValue;
+    if (model) {
+      md.appendMarkdown(`- Model: \`${model}\`\n`);
+    }
+    md.appendMarkdown(`- Tabs open: ${tabs.tabCount}`);
+    return md;
+  };
+
+  const exportTab = async (tab: ChatTab): Promise<void> => {
+    const title = tab.boundSession ? String(tab.boundSession).slice(0, 12) : 'session';
+    const uri = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(`${workspaceCwd()}/aacp-transcript-${title}.md`),
+      filters: { 'Markdown': ['md'], 'JSON Lines': ['jsonl'] },
+    });
+    if (!uri) {
+      return;
+    }
+    try {
+      await vscode.workspace.fs.writeFile(uri, Buffer.from(tab.exportTranscript(), 'utf8'));
+      void vscode.window.showInformationMessage(`AACP: transcript exported to ${uri.fsPath}`);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`AACP: export failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const callbacks: TabCallbacks = {
     onPickFiles: attachTo,
     onShowSessions: showSessions,
@@ -222,6 +295,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     },
     onNewTab: newTab,
+    onExport: exportTab,
   };
 
   tabs = new TabManager({
@@ -233,11 +307,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     editorContext,
     autoApprove: () => config().get<boolean>('autoApprovePermissions', true),
     maxFiles: 5,
+    maxConcurrentTabs: config().get<number>('maxConcurrentTabs', 5),
     cwd: workspaceCwd,
+    currentEditorStatus: editorStatusFor,
     callbacks,
     onTabsChanged: () => {
       status.text =
-        tabs.tabCount > 0 ? `$(comment-discussion) ACP Pro (${tabs.tabCount})` : '$(comment-discussion) ACP Pro';
+        tabs.tabCount > 0 ? `$(comment-discussion) AACP (${tabs.tabCount})` : '$(comment-discussion) AACP';
+      status.tooltip = statusTooltip();
       refreshTrees();
     },
     onTitlesChanged: () => refreshTrees(),
@@ -253,10 +330,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   const viewIds: ReadonlyArray<readonly [SessionsProvider['deps']['kind'], string]> = [
-    ['active', 'acpPro.sessions'],
-    ['historic', 'acpPro.historic'],
-    ['orchestrator', 'acpPro.orchestrator'],
-    ['workflows', 'acpPro.workflows'],
+    ['active', 'aacp.sessions'],
+    ['historic', 'aacp.historic'],
+    ['orchestrator', 'aacp.orchestrator'],
+    ['workflows', 'aacp.workflows'],
   ];
 
   context.subscriptions.push(
@@ -268,7 +345,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     { dispose: () => void host.dispose() },
     { dispose: () => tabs.dispose() },
     ...providers,
-    vscode.commands.registerCommand('acpPro.openTab', async () => {
+    vscode.commands.registerCommand('aacp.openTab', async () => {
       const existing = tabs.list()[0];
       if (existing) {
         existing.reveal();
@@ -276,8 +353,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await newTab();
       }
     }),
-    vscode.commands.registerCommand('acpPro.newTab', newTab),
-    vscode.commands.registerCommand('acpPro.openSession', async () => {
+    vscode.commands.registerCommand('aacp.newTab', newTab),
+    vscode.commands.registerCommand('aacp.openSession', async () => {
       const focused = tabs.focused() ?? tabs.list()[0];
       if (focused) {
         await showSessions(focused);
@@ -285,23 +362,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await newTab();
       }
     }),
-    vscode.commands.registerCommand('acpPro.openSessionById', openSessionById),
-    vscode.commands.registerCommand('acpPro.renameSession', async () => {
+    vscode.commands.registerCommand('aacp.openSessionById', openSessionById),
+    vscode.commands.registerCommand('aacp.renameSession', async () => {
       const tab = tabs.focused() ?? tabs.list()[0];
       const sessionId = tab?.boundSession;
       if (sessionId) {
         await renameById(String(sessionId));
       }
     }),
-    vscode.commands.registerCommand('acpPro.renameTreeSession', async (arg?: unknown) => {
+    vscode.commands.registerCommand('aacp.renameTreeSession', async (arg?: unknown) => {
       const sessionId =
         typeof arg === 'string' ? arg : (arg as { sessionId?: string } | undefined)?.sessionId;
       if (sessionId) {
         await renameById(sessionId);
       }
     }),
-    vscode.commands.registerCommand('acpPro.refreshSessions', refreshTrees),
-    vscode.commands.registerCommand('acpPro.archiveSession', async (arg?: unknown) => {
+    vscode.commands.registerCommand('aacp.refreshSessions', refreshTrees),
+    vscode.commands.registerCommand('aacp.archiveSession', async (arg?: unknown) => {
       const sessionId =
         typeof arg === 'string' ? arg : (arg as { sessionId?: string } | undefined)?.sessionId;
       if (!sessionId) {
@@ -312,7 +389,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await saveArchived(context, archived);
       refreshTrees();
     }),
-    vscode.commands.registerCommand('acpPro.unarchiveSession', async (arg?: unknown) => {
+    vscode.commands.registerCommand('aacp.unarchiveSession', async (arg?: unknown) => {
       const sessionId =
         typeof arg === 'string' ? arg : (arg as { sessionId?: string } | undefined)?.sessionId;
       if (!sessionId) {
@@ -323,20 +400,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await saveArchived(context, archived);
       refreshTrees();
     }),
-    vscode.commands.registerCommand('acpPro.attachFiles', async () => {
+    vscode.commands.registerCommand('aacp.attachFiles', async () => {
       const tab = tabs.focused() ?? tabs.list()[0];
       if (tab) {
         await attachTo(tab);
       }
     }),
-    vscode.commands.registerCommand('acpPro.togglePermissions', async () => {
+    vscode.commands.registerCommand('aacp.togglePermissions', async () => {
       const current = config().get<boolean>('autoApprovePermissions', true);
       await config().update('autoApprovePermissions', !current, vscode.ConfigurationTarget.Global);
       for (const tab of tabs.list()) {
         tab.refreshPermissions();
       }
     }),
-    vscode.commands.registerCommand('acpPro.showTraffic', () => channel.show()),
+    vscode.commands.registerCommand('aacp.showTraffic', () => channel.show()),
+    vscode.commands.registerCommand('aacp.exportTranscript', async () => {
+      const tab = tabs.focused() ?? tabs.list()[0];
+      if (!tab) {
+        void vscode.window.showWarningMessage('AACP: no chat tab to export.');
+        return;
+      }
+      await exportTab(tab);
+    }),
   );
 
   try {
@@ -358,6 +443,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void vscode.window.showWarningMessage('ACP Pro: could not reopen previous tabs.');
     }
     refreshTrees();
+    pushEditorStatus();
   }
 }
 

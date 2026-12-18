@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { SessionId } from '../domain/ids';
@@ -19,14 +24,16 @@ export interface TabManagerDeps {
   readonly editorContext: () => readonly PortPromptPart[];
   readonly autoApprove: () => boolean;
   readonly maxFiles: number;
+  readonly maxConcurrentTabs: number;
   readonly cwd: () => string;
+  readonly currentEditorStatus: () => import('../ui/protocol').EditorStatusView | null;
   readonly callbacks: TabCallbacks;
   readonly onTabsChanged: () => void;
   readonly onTitlesChanged?: () => void;
 }
 
-const STORAGE_KEY = 'acpPro.openTabs';
-const TITLES_KEY = 'acpPro.titles';
+const STORAGE_KEY = 'aacp.openTabs';
+const TITLES_KEY = 'aacp.titles';
 
 interface PersistedTab {
   readonly sessionId: string;
@@ -57,11 +64,13 @@ export class TabManager implements vscode.Disposable {
   }
 
   async openWithNewSession(): Promise<ChatTab> {
+    this.assertConcurrency();
     const tab = this.createTab();
     tab.mount();
     try {
       const state = await this.deps.host.createSession(this.deps.cwd());
       tab.attachSession(state);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
     } catch (error) {
       this.abandon(tab);
       throw error;
@@ -78,11 +87,13 @@ export class TabManager implements vscode.Disposable {
       return existing;
     }
 
+    this.assertConcurrency();
     const tab = this.createTab();
     tab.mount();
     const state = this.deps.registry.getSession(asSessionId(sessionId));
     if (state) {
       tab.attachSession(state);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
       this.persist();
       this.deps.onTabsChanged();
       return tab;
@@ -104,6 +115,7 @@ export class TabManager implements vscode.Disposable {
       }
       const withTitle = this.deps.registry.getSession(asSessionId(sessionId)) ?? loaded;
       tab.attachSession(withTitle);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
       tab.endReplay(withTitle);
     } catch (error) {
       this.abandon(tab);
@@ -200,6 +212,16 @@ export class TabManager implements vscode.Disposable {
     tab.addAttachments(attachments);
   }
 
+  /** Concurrent means open tabs, not stored sessions: a closed tab frees its
+   *  slot immediately because the count is the live tab set, not the registry. */
+  private assertConcurrency(): void {
+    if (this.tabs.size >= this.deps.maxConcurrentTabs) {
+      throw new Error(
+        `Concurrent tab limit reached (${this.deps.maxConcurrentTabs}). Close a tab or raise aacp.maxConcurrentTabs.`,
+      );
+    }
+  }
+
   /** Remove a tab whose session failed to open: a tab without a session must
    *  never linger (the webview has no valid empty state). */
   private abandon(tab: ChatTab): void {
@@ -220,11 +242,13 @@ export class TabManager implements vscode.Disposable {
   // --- internals ----------------------------------------------------------
 
   private createTab(): ChatTab {
-    const panel = vscode.window.createWebviewPanel('acpPro.chat', 'ACP Chat', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('aacp.chat', 'ACP Chat', vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(this.deps.extensionUri, 'dist')],
     });
+    // The autocondat logo in the tab itself.
+    panel.iconPath = vscode.Uri.joinPath(this.deps.extensionUri, 'resources', 'icon.png');
     const tab = new ChatTab(panel, {
       context: this.deps.context,
       registry: this.deps.registry,
@@ -239,8 +263,12 @@ export class TabManager implements vscode.Disposable {
     });
     this.tabs.set(tab.id, tab);
     panel.onDidDispose(() => {
+      // Do NOT persist here. The open-tab snapshot is written on every open /
+      // bind, and a window close fires onDidDispose for every panel in turn;
+      // persisting the shrinking set here would leave only the last tab. The
+      // snapshot therefore only ever grows while the window lives and survives
+      // the shutdown cascade intact.
       this.tabs.delete(tab.id);
-      this.persist();
       this.deps.onTabsChanged();
     });
     return tab;
@@ -258,6 +286,13 @@ export class TabManager implements vscode.Disposable {
     const entries: PersistedTab[] = this.list()
       .filter((tab) => tab.boundSession !== null)
       .map((tab) => ({ sessionId: String(tab.boundSession) }));
+    // Never persist an empty set: on window close, every panel disposes and
+    // each would rewrite the list smaller until it is empty. Skipping the
+    // empty write keeps the last non-empty snapshot, so the tabs that were
+    // open survive the shutdown.
+    if (entries.length === 0) {
+      return;
+    }
     void this.deps.context.workspaceState.update(STORAGE_KEY, entries);
   }
 }

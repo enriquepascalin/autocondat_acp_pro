@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /** User intents the UI can emit, resolved to `WebviewMessage`s by the app. */
 export interface AppHandlers {
   send(text: string): void;
@@ -10,4 +15,6 @@ export interface AppHandlers {
   rename(): void;
   togglePermissions(): void;
   newTab(): void;
+  compact(): void;
+  export(): void;
 }

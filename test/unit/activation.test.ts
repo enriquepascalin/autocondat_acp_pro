@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentTransport, PermissionRequest, PromptPart } from '../../src/ports/agent-transport';
 
@@ -100,7 +105,7 @@ describe('extension activation', () => {
       createdPanels: { webview: { html: string; sent: unknown[]; receive(m: unknown): Promise<void> } }[];
       registeredCommands: Map<string, (...args: unknown[]) => unknown>;
     };
-    await vscodeAs.registeredCommands.get('acpPro.newTab')?.();
+    await vscodeAs.registeredCommands.get('aacp.newTab')?.();
     await flush();
 
     const panels = vscodeAs.createdPanels;
@@ -125,13 +130,13 @@ describe('extension activation', () => {
 
     const commands = (vscodeMock as unknown as { registeredCommands: Map<string, unknown> }).registeredCommands;
     for (const id of [
-      'acpPro.openTab',
-      'acpPro.newTab',
-      'acpPro.openSession',
-      'acpPro.renameSession',
-      'acpPro.attachFiles',
-      'acpPro.togglePermissions',
-      'acpPro.showTraffic',
+      'aacp.openTab',
+      'aacp.newTab',
+      'aacp.openSession',
+      'aacp.renameSession',
+      'aacp.attachFiles',
+      'aacp.togglePermissions',
+      'aacp.showTraffic',
     ]) {
       expect(commands.has(id), `missing command ${id}`).toBe(true);
     }
@@ -147,7 +152,7 @@ describe('extension activation', () => {
       createdPanels: { webview: { sent: unknown[]; receive(m: unknown): Promise<void> } }[];
       registeredCommands: Map<string, (...args: unknown[]) => unknown>;
     };
-    await vscodeAs.registeredCommands.get('acpPro.newTab')?.();
+    await vscodeAs.registeredCommands.get('aacp.newTab')?.();
     await flush();
 
     const panel = vscodeAs.createdPanels[0]!;

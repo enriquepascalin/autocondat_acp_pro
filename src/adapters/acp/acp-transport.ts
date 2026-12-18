@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * ACP (Agent Client Protocol) transport adapter.
  *
@@ -22,8 +27,13 @@ import type {
 } from '../../ports/agent-transport';
 import { JsonRpcConnection } from './jsonrpc';
 
-/** Default per-request deadline used by the JSON-RPC layer. */
-const PROMPT_TIMEOUT_MS = 30 * 60 * 1000;
+/**
+ * A turn can stream `session/update` notifications for a very long time before
+ * the final response arrives. The deadline is therefore idle-based (re-armed by
+ * every inbound frame), not a one-shot from send time, with a hard ceiling.
+ */
+const TURN_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const TURN_ABSOLUTE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 /** Grace period between SIGTERM and SIGKILL. */
 const KILL_GRACE_MS = 2_000;
 
@@ -200,7 +210,7 @@ class AcpTransport implements AgentTransport {
     const raw = await this.connection.request<unknown>(
       'session/load',
       { sessionId, cwd, mcpServers: [] },
-      30 * 60 * 1000,
+      { idleTimeoutMs: TURN_IDLE_TIMEOUT_MS, absoluteTimeoutMs: TURN_ABSOLUTE_TIMEOUT_MS },
     );
     const result = isRecord(raw) ? raw : {};
     return {
@@ -216,11 +226,13 @@ class AcpTransport implements AgentTransport {
   }
 
   async prompt(sessionId: string, parts: readonly PromptPart[]): Promise<PromptResult> {
-    // A prompt can legitimately run for many minutes; give it its own deadline.
+    // A prompt can legitimately run for many minutes and streams `session/update`
+    // throughout; give it an idle-based deadline with a hard ceiling instead of
+    // a one-shot timer that kills long turns client-side.
     const raw = await this.connection.request<unknown>(
       'session/prompt',
       { sessionId, prompt: parts },
-      PROMPT_TIMEOUT_MS,
+      { idleTimeoutMs: TURN_IDLE_TIMEOUT_MS, absoluteTimeoutMs: TURN_ABSOLUTE_TIMEOUT_MS },
     );
     return { stopReason: asString(isRecord(raw) ? raw.stopReason : undefined) ?? 'unknown' };
   }

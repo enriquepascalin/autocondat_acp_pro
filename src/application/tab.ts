@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { SessionId, TabId } from '../domain/ids';
@@ -12,6 +17,7 @@ import type { Logger } from '../ports/agent-transport';
 import type {
   AttachmentView,
   ChatMessageView,
+  EditorStatusView,
   HostMessage,
   SessionView,
   ToolCallView,
@@ -59,6 +65,10 @@ export class ChatTab implements TabSink, vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private lastSession: SessionView | null = null;
   private pendingHistory: readonly ChatMessageView[] | null = null;
+  private editorStatus: EditorStatusView | null = null;
+  private thoughtId: string | null = null;
+  private thoughtText = '';
+  private readonly transcript: { role: string; text: string }[] = [];
   private readonly attachments: Attachment[] = [];
   private busy = false;
   private loading = false;
@@ -129,6 +139,24 @@ export class ChatTab implements TabSink, vscode.Disposable {
         }
         return;
       }
+      case 'usage_update': {
+        const used = typeof (update as { used?: number }).used === 'number' ? (update as { used: number }).used : 0;
+        const size = typeof (update as { size?: number }).size === 'number' ? (update as { size: number }).size : 0;
+        const cost = (update as { cost?: number }).cost;
+        this.send({
+          type: 'usage',
+          usage: { used, size, ...(typeof cost === 'number' ? { cost } : {}) },
+        });
+        return;
+      }
+
+      case 'available_commands_update': {
+        const commands = ((update as { availableCommands?: { name: string; description?: string }[] }).availableCommands ?? [])
+          .map((command) => ({ name: command.name, ...(command.description ? { description: command.description } : {}) }));
+        this.send({ type: 'commands', commands });
+        return;
+      }
+
       case 'tool_call':
       case 'tool_call_update': {
         // Replay floods `session/load` with every historical tool call; render
@@ -136,16 +164,32 @@ export class ChatTab implements TabSink, vscode.Disposable {
         if (!this.busy) {
           return;
         }
+        const kind = typeof (update as { kind?: string }).kind === 'string' ? (update as { kind: string }).kind : undefined;
         const call: ToolCallView = {
           id: update.toolCallId ?? `tool_${this.messageCounter++}`,
           title: update.title ?? 'Tool call',
           status: (update.status as ToolCallView['status']) ?? 'running',
+          ...(kind !== undefined ? { kind } : {}),
           locations: (update.locations ?? []).map((location) => ({
             path: location.path,
             ...(typeof location.line === 'number' ? { line: location.line } : {}),
           })),
         };
         this.send({ type: 'toolCall', call });
+        return;
+      }
+
+      case 'agent_thought_chunk': {
+        if (!this.busy) {
+          return;
+        }
+        const chunk = update.content?.type === 'text' ? update.content.text ?? '' : '';
+        if (this.thoughtId === null) {
+          this.thoughtId = `thought_${Date.now()}_${this.messageCounter++}`;
+          this.thoughtText = '';
+        }
+        this.thoughtText += chunk;
+        this.send({ type: 'thought', thought: { id: this.thoughtId, text: this.thoughtText, streaming: true } });
         return;
       }
       default:
@@ -195,6 +239,19 @@ export class ChatTab implements TabSink, vscode.Disposable {
     this.panel.reveal(undefined, false);
   }
 
+  /** Concatenated transcript for export. */
+  exportTranscript(): string {
+    return this.transcript
+      .map((entry) => `### ${entry.role === 'user' ? 'User' : 'Assistant'}\n\n${entry.text}\n`)
+      .join('\n');
+  }
+
+  /** Live editor state (active file + cursor) for the status footer. */
+  setEditorStatus(status: EditorStatusView | null): void {
+    this.editorStatus = status;
+    this.send({ type: 'editorStatus', status });
+  }
+
   addAttachments(attachments: readonly Attachment[]): void {
     this.attachments.push(...attachments);
     this.send({ type: 'attachments', attachments: this.attachmentViews() });
@@ -239,16 +296,23 @@ export class ChatTab implements TabSink, vscode.Disposable {
     const last = this.replay[this.replay.length - 1];
     if (last && last.role === role) {
       this.replay[this.replay.length - 1] = { ...last, text: last.text + text };
-      return;
+    } else {
+      this.replay.push({
+        id: `replay_${this.messageCounter++}`,
+        role,
+        text,
+      });
     }
-    this.replay.push({
-      id: `replay_${this.messageCounter++}`,
-      role,
-      text,
-    });
+    const lastTranscript = this.transcript[this.transcript.length - 1];
+    if (lastTranscript && lastTranscript.role === role) {
+      lastTranscript.text += text;
+    } else {
+      this.transcript.push({ role, text });
+    }
   }
 
   private appendAssistantDelta(delta: string): void {
+    this.transcript.push({ role: 'assistant', text: delta });
     if (!this.assistantMessageId) {
       const id = `msg_${Date.now()}_${this.messageCounter++}`;
       this.assistantMessageId = id;
@@ -289,6 +353,7 @@ export class ChatTab implements TabSink, vscode.Disposable {
         }
         this.send({ type: 'permissions', autoApprove: this.deps.autoApprove() });
         this.send({ type: 'attachments', attachments: this.attachmentViews() });
+        this.send({ type: 'editorStatus', status: this.editorStatus });
         return;
       case 'send':
         await this.handleSend(message.text);
@@ -317,6 +382,9 @@ export class ChatTab implements TabSink, vscode.Disposable {
       case 'togglePermissions':
         await this.deps.onTogglePermissions?.(this);
         return;
+      case 'export':
+        await this.deps.onExport?.(this);
+        return;
       case 'newTab':
         await this.deps.onNewTab?.();
         return;
@@ -342,6 +410,9 @@ export class ChatTab implements TabSink, vscode.Disposable {
     this.send({ type: 'messageAppend', message: userMessage });
     this.setBusy(true);
     this.assistantMessageId = null;
+    this.thoughtId = null;
+    this.thoughtText = '';
+    this.transcript.push({ role: 'user', text: trimmed });
 
     const parts: PromptPart[] = [
       ...this.deps.editorContext(),
@@ -351,6 +422,10 @@ export class ChatTab implements TabSink, vscode.Disposable {
 
     try {
       const result = await this.deps.host.prompt(this.sessionId, parts);
+      if (this.thoughtId !== null) {
+        this.send({ type: 'thought', thought: { id: this.thoughtId, text: this.thoughtText, streaming: false } });
+        this.thoughtId = null;
+      }
       this.endAssistant();
       if (result.stopReason === 'cancelled') {
         this.send({ type: 'notice', level: 'info', text: 'Turn cancelled.' });
@@ -399,12 +474,11 @@ export class ChatTab implements TabSink, vscode.Disposable {
   }
 
   private html(webview: vscode.Webview): string {
-    const script = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview.js'),
-    );
-    const style = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview.css'),
-    );
+    // Cache-buster: VS Code can serve a stale webview.js after a reload, which
+    // is why new UI appears "missing". Tie the asset URL to the extension version.
+    const version = this.deps.context.extension.packageJSON.version ?? '0';
+    const script = `${webview.asWebviewUri(vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview.js'))}?v=${version}`;
+    const style = `${webview.asWebviewUri(vscode.Uri.joinPath(this.deps.extensionUri, 'dist', 'webview.css'))}?v=${version}`;
     const nonce = Math.random().toString(36).slice(2);
     return `<!DOCTYPE html>
 <html lang="en">
@@ -442,4 +516,5 @@ export interface TabCallbacks {
   readonly onRename?: (tab: ChatTab) => Promise<void>;
   readonly onTogglePermissions?: (tab: ChatTab) => Promise<void>;
   readonly onNewTab?: () => Promise<void>;
+  readonly onExport?: (tab: ChatTab) => Promise<void>;
 }

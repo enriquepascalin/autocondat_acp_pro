@@ -1,9 +1,18 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type {
+  AgentCommandView,
   AttachmentView,
   ChatMessageView,
+  EditorStatusView,
   HostMessage,
   SessionView,
+  ThoughtView,
   ToolCallView,
+  UsageView,
 } from '../protocol';
 
 export type NoticeLevel = 'info' | 'warn' | 'error';
@@ -21,6 +30,10 @@ export interface UiState {
   readonly attachments: readonly AttachmentView[];
   readonly autoApprove: boolean;
   readonly busy: boolean;
+  readonly usage: UsageView | null;
+  readonly commands: readonly AgentCommandView[];
+  readonly editor: EditorStatusView | null;
+  readonly thoughts: readonly ThoughtView[];
   readonly notices: readonly NoticeView[];
 }
 
@@ -31,6 +44,10 @@ export const initialUiState: UiState = {
   attachments: [],
   autoApprove: false,
   busy: false,
+  usage: null,
+  commands: [],
+  editor: null,
+  thoughts: [],
   notices: [],
 };
 
@@ -78,7 +95,7 @@ export function reduce(state: UiState, message: HostMessage): UiState {
       };
 
     case 'history':
-      return { ...state, messages: message.messages };
+      return { ...state, messages: message.messages, thoughts: [], toolCalls: [] };
 
     case 'messageAppend':
       return { ...state, messages: upsertMessage(state.messages, message.message) };
@@ -127,6 +144,19 @@ export function reduce(state: UiState, message: HostMessage): UiState {
     case 'toolCall':
       return { ...state, toolCalls: upsertToolCall(state.toolCalls, message.call) };
 
+    case 'thought': {
+      const existing = state.thoughts.find(item => item.id === message.thought.id);
+      if (existing === undefined) {
+        return { ...state, thoughts: [...state.thoughts, message.thought] };
+      }
+      return {
+        ...state,
+        thoughts: state.thoughts.map(item =>
+          item.id === message.thought.id ? message.thought : item,
+        ),
+      };
+    }
+
     case 'attachments':
       return { ...state, attachments: message.attachments };
 
@@ -134,10 +164,21 @@ export function reduce(state: UiState, message: HostMessage): UiState {
       return { ...state, autoApprove: message.autoApprove };
 
     case 'busy':
-      return { ...state, busy: message.busy };
+      return message.busy
+        ? { ...state, busy: true, thoughts: [], toolCalls: [] }
+        : { ...state, busy: false };
 
     case 'notice':
       return appendNotice(state, message.level, message.text);
+
+    case 'usage':
+      return { ...state, usage: message.usage };
+
+    case 'commands':
+      return { ...state, commands: message.commands };
+
+    case 'editorStatus':
+      return { ...state, editor: message.status };
 
     case 'sessions':
       return state;

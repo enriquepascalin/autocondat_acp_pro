@@ -1,5 +1,10 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { ChatMessageView } from '../protocol';
-import { RichText } from './rich-text';
+import { Markdown, PlainText } from './rich-text';
 
 const ROLE_LABEL: Record<ChatMessageView['role'], string> = {
   user: 'You',
@@ -31,7 +36,7 @@ export function MessageList({ messages }: MessageListProps) {
           aria-label={ROLE_LABEL[message.role]}
         >
           <div class="bubble">
-            <RichText text={message.text} />
+            {message.role === 'user' ? <PlainText text={message.text} /> : <Markdown text={message.text} />}
           </div>
         </article>
       ))}

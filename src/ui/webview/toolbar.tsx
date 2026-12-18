@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { ConfigOptionView } from '../protocol';
 import type { AppHandlers } from './handlers';
 import { ConfigSelect } from './config-select';
@@ -35,6 +40,12 @@ export function Toolbar({ config, autoApprove, handlers }: ToolbarProps) {
           title={autoApprove ? 'Approving tools automatically' : 'Asking before tools run'}
         >
           {autoApprove ? 'Auto perms' : 'Ask perms'}
+        </button>
+        <button type="button" onClick={handlers.compact} title="Compact the context window">
+          Compact
+        </button>
+        <button type="button" onClick={handlers.export} title="Export the conversation">
+          Export
         </button>
         <button type="button" onClick={handlers.newTab} title="Open a new chat tab">
           New tab

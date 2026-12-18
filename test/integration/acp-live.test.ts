@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { describe, expect, it } from 'vitest';
 import { spawnAcpTransport } from '../../src/adapters/acp/acp-transport';
 import type { Logger } from '../../src/ports/agent-transport';

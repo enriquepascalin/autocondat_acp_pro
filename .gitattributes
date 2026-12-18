@@ -1,0 +1,23 @@
+# Normalise every text file to LF in the repository and in the working tree.
+# Windows checkouts stay compliant because eol=lf is explicit.
+* text=auto eol=lf
+
+# Never touch binary assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.vsix binary
+
+# Explicit text types (helps diffs and avoids future misdetection).
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+*.svg text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

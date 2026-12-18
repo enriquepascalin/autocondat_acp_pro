@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { ConfigOptionView } from '../protocol';
 
 interface ConfigSelectProps {
@@ -11,6 +16,9 @@ export function ConfigSelect({ option, onChange }: ConfigSelectProps) {
     option.currentValue !== null &&
     option.values.some(candidate => candidate.value === option.currentValue);
 
+  // Only ever offer values the agent advertised. A `currentValue` that is not
+  // in the list is stale/foreign (e.g. `opencode/x` vs `opencode-go/x`); showing
+  // it invites the user to send a value the agent will reject.
   return (
     <label class="config-option">
       <span class="config-label" title={option.category ?? option.name}>
@@ -18,7 +26,7 @@ export function ConfigSelect({ option, onChange }: ConfigSelectProps) {
       </span>
       <select
         class="config-select"
-        value={option.currentValue ?? ''}
+        value={hasCurrent ? option.currentValue ?? '' : ''}
         aria-label={label}
         onChange={event => {
           const value = event.currentTarget.value;
@@ -27,12 +35,13 @@ export function ConfigSelect({ option, onChange }: ConfigSelectProps) {
           }
         }}
       >
-        {option.currentValue === null ? <option value="">Default</option> : null}
-        {option.currentValue !== null && !hasCurrent ? (
-          <option value={option.currentValue}>{option.currentValue}</option>
+        {!hasCurrent ? (
+          <option value="" disabled>
+            {option.currentValue === null ? 'Default' : `Unknown: ${option.currentValue}`}
+          </option>
         ) : null}
         {option.values.map(candidate => (
-          <option key={candidate.value} value={candidate.value}>
+          <option key={candidate.value} value={candidate.value} title={candidate.value}>
             {candidate.name}
           </option>
         ))}

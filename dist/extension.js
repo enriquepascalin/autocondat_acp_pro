@@ -184,11 +184,10 @@ var SessionHost = class {
     this.agentName = info.agentName || this.agentName;
     this.started = true;
     this.options.logger.info("agent ready", { agent: info.agentName, version: info.agentVersion });
-    return { ...info, liveSessions: this.options.registry.sessionCount };
+    return { ...info };
   }
   async createSession(cwd) {
     this.assertStarted();
-    this.assertCapacity();
     const created = await this.options.transport.newSession(cwd);
     const state = toSessionState(this.agentName, cwd, created);
     this.options.registry.openSession(state);
@@ -200,7 +199,6 @@ var SessionHost = class {
     if (existing) {
       return existing;
     }
-    this.assertCapacity();
     const loaded = await this.options.transport.loadSession(sessionId, cwd);
     const state = toSessionState(this.agentName, cwd, loaded);
     this.options.registry.openSession(state);
@@ -223,12 +221,48 @@ var SessionHost = class {
     this.options.registry.updateSession(sessionId, { status: "idle" });
   }
   async setConfigOption(sessionId, configId, value) {
-    const raw = await this.options.transport.setConfigOption(sessionId, configId, value);
-    const config2 = toConfigOptions(raw);
-    if (config2.length > 0) {
-      this.options.registry.updateSession(sessionId, { config: config2 });
+    try {
+      const raw = await this.options.transport.setConfigOption(sessionId, configId, value);
+      const config2 = toConfigOptions(raw);
+      if (config2.length > 0) {
+        this.options.registry.updateSession(sessionId, { config: config2 });
+      }
+      return config2;
+    } catch (error) {
+      const corrected = this.correctValue(sessionId, configId, value);
+      if (corrected === void 0) {
+        throw error;
+      }
+      this.options.logger.warn("config value rejected, retrying with corrected provider", {
+        configId,
+        requested: value,
+        corrected
+      });
+      const raw = await this.options.transport.setConfigOption(sessionId, configId, corrected);
+      const config2 = toConfigOptions(raw);
+      if (config2.length > 0) {
+        this.options.registry.updateSession(sessionId, { config: config2 });
+      }
+      return config2;
     }
-    return config2;
+  }
+  /** Find an advertised value that differs only by its provider prefix. */
+  correctValue(sessionId, configId, requested) {
+    const session = this.options.registry.getSession(sessionId);
+    const option = session?.config.find((candidate) => candidate.id === configId);
+    if (option === void 0) {
+      return void 0;
+    }
+    const separator = requested.indexOf("/");
+    if (separator < 0) {
+      return void 0;
+    }
+    const modelId = requested.slice(separator + 1);
+    const match = option.values.find((candidate) => {
+      const candidateSeparator = candidate.value.indexOf("/");
+      return candidateSeparator > 0 && candidate.value.slice(candidateSeparator + 1) === modelId;
+    });
+    return match?.value;
   }
   onPermissionRequest(handler) {
     this.permissionHandlers.push(handler);
@@ -249,6 +283,18 @@ var SessionHost = class {
     if (typed?.sessionUpdate === "config_option_update" && Array.isArray(typed.configOptions)) {
       this.options.registry.updateSession(id, { config: toConfigOptions(typed.configOptions) });
     }
+    if (typed?.sessionUpdate === "usage_update") {
+      const usageUpdate = update;
+      if (typeof usageUpdate.used === "number" && typeof usageUpdate.size === "number") {
+        this.options.registry.updateSession(id, {
+          usage: {
+            used: usageUpdate.used,
+            size: usageUpdate.size,
+            ...typeof usageUpdate.cost === "number" ? { cost: usageUpdate.cost } : {}
+          }
+        });
+      }
+    }
     const notification = {
       sessionId: id,
       kind: typed?.sessionUpdate ?? "unknown",
@@ -262,13 +308,6 @@ var SessionHost = class {
   assertStarted() {
     if (!this.started) {
       throw new Error("Agent is not connected yet.");
-    }
-  }
-  assertCapacity() {
-    if (this.options.registry.sessionCount >= this.options.maxLiveSessions) {
-      throw new Error(
-        `Live session limit reached (${this.options.maxLiveSessions}). Close a tab or raise acpPro.maxLiveSessions.`
-      );
     }
   }
 };
@@ -309,6 +348,10 @@ var ChatTab = class {
   disposables = [];
   lastSession = null;
   pendingHistory = null;
+  editorStatus = null;
+  thoughtId = null;
+  thoughtText = "";
+  transcript = [];
   attachments = [];
   busy = false;
   loading = false;
@@ -360,21 +403,51 @@ var ChatTab = class {
         }
         return;
       }
+      case "usage_update": {
+        const used = typeof update.used === "number" ? update.used : 0;
+        const size = typeof update.size === "number" ? update.size : 0;
+        const cost = update.cost;
+        this.send({
+          type: "usage",
+          usage: { used, size, ...typeof cost === "number" ? { cost } : {} }
+        });
+        return;
+      }
+      case "available_commands_update": {
+        const commands2 = (update.availableCommands ?? []).map((command) => ({ name: command.name, ...command.description ? { description: command.description } : {} }));
+        this.send({ type: "commands", commands: commands2 });
+        return;
+      }
       case "tool_call":
       case "tool_call_update": {
         if (!this.busy) {
           return;
         }
+        const kind2 = typeof update.kind === "string" ? update.kind : void 0;
         const call = {
           id: update.toolCallId ?? `tool_${this.messageCounter++}`,
           title: update.title ?? "Tool call",
           status: update.status ?? "running",
+          ...kind2 !== void 0 ? { kind: kind2 } : {},
           locations: (update.locations ?? []).map((location) => ({
             path: location.path,
             ...typeof location.line === "number" ? { line: location.line } : {}
           }))
         };
         this.send({ type: "toolCall", call });
+        return;
+      }
+      case "agent_thought_chunk": {
+        if (!this.busy) {
+          return;
+        }
+        const chunk = update.content?.type === "text" ? update.content.text ?? "" : "";
+        if (this.thoughtId === null) {
+          this.thoughtId = `thought_${Date.now()}_${this.messageCounter++}`;
+          this.thoughtText = "";
+        }
+        this.thoughtText += chunk;
+        this.send({ type: "thought", thought: { id: this.thoughtId, text: this.thoughtText, streaming: true } });
         return;
       }
       default:
@@ -416,6 +489,18 @@ var ChatTab = class {
   reveal() {
     this.panel.reveal(void 0, false);
   }
+  /** Concatenated transcript for export. */
+  exportTranscript() {
+    return this.transcript.map((entry) => `### ${entry.role === "user" ? "User" : "Assistant"}
+
+${entry.text}
+`).join("\n");
+  }
+  /** Live editor state (active file + cursor) for the status footer. */
+  setEditorStatus(status) {
+    this.editorStatus = status;
+    this.send({ type: "editorStatus", status });
+  }
   addAttachments(attachments) {
     this.attachments.push(...attachments);
     this.send({ type: "attachments", attachments: this.attachmentViews() });
@@ -453,15 +538,22 @@ var ChatTab = class {
     const last = this.replay[this.replay.length - 1];
     if (last && last.role === role) {
       this.replay[this.replay.length - 1] = { ...last, text: last.text + text };
-      return;
+    } else {
+      this.replay.push({
+        id: `replay_${this.messageCounter++}`,
+        role,
+        text
+      });
     }
-    this.replay.push({
-      id: `replay_${this.messageCounter++}`,
-      role,
-      text
-    });
+    const lastTranscript = this.transcript[this.transcript.length - 1];
+    if (lastTranscript && lastTranscript.role === role) {
+      lastTranscript.text += text;
+    } else {
+      this.transcript.push({ role, text });
+    }
   }
   appendAssistantDelta(delta) {
+    this.transcript.push({ role: "assistant", text: delta });
     if (!this.assistantMessageId) {
       const id2 = `msg_${Date.now()}_${this.messageCounter++}`;
       this.assistantMessageId = id2;
@@ -497,6 +589,7 @@ var ChatTab = class {
         }
         this.send({ type: "permissions", autoApprove: this.deps.autoApprove() });
         this.send({ type: "attachments", attachments: this.attachmentViews() });
+        this.send({ type: "editorStatus", status: this.editorStatus });
         return;
       case "send":
         await this.handleSend(message.text);
@@ -525,6 +618,9 @@ var ChatTab = class {
       case "togglePermissions":
         await this.deps.onTogglePermissions?.(this);
         return;
+      case "export":
+        await this.deps.onExport?.(this);
+        return;
       case "newTab":
         await this.deps.onNewTab?.();
         return;
@@ -548,6 +644,9 @@ var ChatTab = class {
     this.send({ type: "messageAppend", message: userMessage });
     this.setBusy(true);
     this.assistantMessageId = null;
+    this.thoughtId = null;
+    this.thoughtText = "";
+    this.transcript.push({ role: "user", text: trimmed });
     const parts = [
       ...this.deps.editorContext(),
       ...this.attachments.map((attachment) => attachment.part),
@@ -555,6 +654,10 @@ var ChatTab = class {
     ];
     try {
       const result = await this.deps.host.prompt(this.sessionId, parts);
+      if (this.thoughtId !== null) {
+        this.send({ type: "thought", thought: { id: this.thoughtId, text: this.thoughtText, streaming: false } });
+        this.thoughtId = null;
+      }
       this.endAssistant();
       if (result.stopReason === "cancelled") {
         this.send({ type: "notice", level: "info", text: "Turn cancelled." });
@@ -599,12 +702,9 @@ var ChatTab = class {
     }
   }
   html(webview) {
-    const script = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.deps.extensionUri, "dist", "webview.js")
-    );
-    const style = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.deps.extensionUri, "dist", "webview.css")
-    );
+    const version = this.deps.context.extension.packageJSON.version ?? "0";
+    const script = `${webview.asWebviewUri(vscode.Uri.joinPath(this.deps.extensionUri, "dist", "webview.js"))}?v=${version}`;
+    const style = `${webview.asWebviewUri(vscode.Uri.joinPath(this.deps.extensionUri, "dist", "webview.css"))}?v=${version}`;
     const nonce = Math.random().toString(36).slice(2);
     return `<!DOCTYPE html>
 <html lang="en">
@@ -636,8 +736,8 @@ async function openLocation(filePath, line) {
 }
 
 // src/application/tab-manager.ts
-var STORAGE_KEY = "acpPro.openTabs";
-var TITLES_KEY = "acpPro.titles";
+var STORAGE_KEY = "aacp.openTabs";
+var TITLES_KEY = "aacp.titles";
 var TabManager = class {
   constructor(deps) {
     this.deps = deps;
@@ -658,11 +758,13 @@ var TabManager = class {
     return focused ? this.tabs.get(focused) : void 0;
   }
   async openWithNewSession() {
+    this.assertConcurrency();
     const tab = this.createTab();
     tab.mount();
     try {
       const state = await this.deps.host.createSession(this.deps.cwd());
       tab.attachSession(state);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
     } catch (error) {
       this.abandon(tab);
       throw error;
@@ -677,11 +779,13 @@ var TabManager = class {
       existing.reveal();
       return existing;
     }
+    this.assertConcurrency();
     const tab = this.createTab();
     tab.mount();
     const state = this.deps.registry.getSession(asSessionId(sessionId));
     if (state) {
       tab.attachSession(state);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
       this.persist();
       this.deps.onTabsChanged();
       return tab;
@@ -698,6 +802,7 @@ var TabManager = class {
       }
       const withTitle = this.deps.registry.getSession(asSessionId(sessionId)) ?? loaded;
       tab.attachSession(withTitle);
+      tab.setEditorStatus(this.deps.currentEditorStatus());
       tab.endReplay(withTitle);
     } catch (error) {
       this.abandon(tab);
@@ -788,6 +893,15 @@ var TabManager = class {
     }
     tab.addAttachments(attachments);
   }
+  /** Concurrent means open tabs, not stored sessions: a closed tab frees its
+   *  slot immediately because the count is the live tab set, not the registry. */
+  assertConcurrency() {
+    if (this.tabs.size >= this.deps.maxConcurrentTabs) {
+      throw new Error(
+        `Concurrent tab limit reached (${this.deps.maxConcurrentTabs}). Close a tab or raise aacp.maxConcurrentTabs.`
+      );
+    }
+  }
   /** Remove a tab whose session failed to open: a tab without a session must
    *  never linger (the webview has no valid empty state). */
   abandon(tab) {
@@ -805,11 +919,12 @@ var TabManager = class {
   }
   // --- internals ----------------------------------------------------------
   createTab() {
-    const panel = vscode2.window.createWebviewPanel("acpPro.chat", "ACP Chat", vscode2.ViewColumn.Active, {
+    const panel = vscode2.window.createWebviewPanel("aacp.chat", "ACP Chat", vscode2.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode2.Uri.joinPath(this.deps.extensionUri, "dist")]
     });
+    panel.iconPath = vscode2.Uri.joinPath(this.deps.extensionUri, "resources", "icon.png");
     const tab = new ChatTab(panel, {
       context: this.deps.context,
       registry: this.deps.registry,
@@ -825,7 +940,6 @@ var TabManager = class {
     this.tabs.set(tab.id, tab);
     panel.onDidDispose(() => {
       this.tabs.delete(tab.id);
-      this.persist();
       this.deps.onTabsChanged();
     });
     return tab;
@@ -838,6 +952,9 @@ var TabManager = class {
   }
   persist() {
     const entries = this.list().filter((tab) => tab.boundSession !== null).map((tab) => ({ sessionId: String(tab.boundSession) }));
+    if (entries.length === 0) {
+      return;
+    }
     void this.deps.context.workspaceState.update(STORAGE_KEY, entries);
   }
 };
@@ -871,13 +988,13 @@ var SessionItem = class extends vscode3.TreeItem {
     this.description = description;
     this.tooltip = `${sessionId}
 ${description}`;
-    this.contextValue = archived ? "acpPro.archived" : "acpPro.session";
+    this.contextValue = archived ? "aacp.archived" : "aacp.session";
     this.iconPath = new vscode3.ThemeIcon(
       archived ? "archive" : "circle-filled",
       archived ? void 0 : new vscode3.ThemeColor("testing.iconPassed")
     );
     this.command = {
-      command: "acpPro.openSessionById",
+      command: "aacp.openSessionById",
       title: "Open session in a tab",
       arguments: [sessionId]
     };
@@ -886,7 +1003,7 @@ ${description}`;
 var PlaceholderItem = class extends vscode3.TreeItem {
   constructor(label) {
     super(label, vscode3.TreeItemCollapsibleState.None);
-    this.contextValue = "acpPro.placeholder";
+    this.contextValue = "aacp.placeholder";
     this.iconPath = new vscode3.ThemeIcon("info");
   }
 };
@@ -997,27 +1114,34 @@ var JsonRpcConnection = class {
    * Each request gets its own timer so a slow call (for example a long
    * `session/prompt`) cannot be killed by an unrelated request's deadline.
    */
-  request(method, params, timeoutMs = 12e4) {
+  request(method, params, timeout = 12e4) {
     if (this.closed) {
       return Promise.reject(
         new Error(`JSON-RPC connection is closed: ${this.closeReason ?? "unknown reason"}`)
       );
     }
+    const options = typeof timeout === "number" ? { timeoutMs: timeout } : timeout;
+    const timeoutMs = options.timeoutMs ?? 12e4;
+    const idleTimeoutMs = options.idleTimeoutMs;
+    const absoluteTimeoutMs = options.absoluteTimeoutMs;
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const key = String(id);
-      const timer = setTimeout(() => {
-        if (!this.pending.delete(key)) {
-          return;
-        }
-        reject(new Error(`JSON-RPC request timed out after ${timeoutMs}ms: ${method}`));
-      }, timeoutMs);
-      this.pending.set(key, {
+      const pending = {
         method,
         resolve: (result) => resolve(result),
         reject,
-        timer
-      });
+        timer: void 0,
+        startedAt: Date.now(),
+        ...idleTimeoutMs !== void 0 ? { idleTimeoutMs } : {},
+        ...absoluteTimeoutMs !== void 0 ? { absoluteTimeoutMs } : {}
+      };
+      this.pending.set(key, pending);
+      if (idleTimeoutMs !== void 0) {
+        this.armIdleTimer(key, pending);
+      } else {
+        this.armTimer(key, pending, timeoutMs);
+      }
       this.send({ jsonrpc: "2.0", id, method, params });
     });
   }
@@ -1040,6 +1164,7 @@ var JsonRpcConnection = class {
   }
   /** Feed one incoming line (without its terminator). Never throws. */
   handleLine(line) {
+    this.touch();
     const trimmed = line.trim();
     if (trimmed.length === 0) {
       return;
@@ -1098,6 +1223,51 @@ var JsonRpcConnection = class {
       this.close(`write failed: ${describeError(error)}`);
     }
   }
+  armTimer(key, pending, timeoutMs) {
+    pending.timer = setTimeout(() => {
+      if (!this.pending.delete(key)) {
+        return;
+      }
+      pending.reject(new Error(`JSON-RPC request timed out after ${timeoutMs}ms: ${pending.method}`));
+    }, timeoutMs);
+  }
+  armIdleTimer(key, pending) {
+    const idleTimeoutMs = pending.idleTimeoutMs ?? 12e4;
+    pending.timer = setTimeout(() => {
+      if (!this.pending.delete(key)) {
+        return;
+      }
+      pending.reject(
+        new Error(`JSON-RPC request idle-timed out after ${idleTimeoutMs}ms: ${pending.method}`)
+      );
+    }, idleTimeoutMs);
+  }
+  /**
+   * Called on every inbound frame: reject any request that has exceeded its
+   * absolute deadline, and re-arm the idle timer of the rest.
+   */
+  touch() {
+    if (this.pending.size === 0) {
+      return;
+    }
+    const now = Date.now();
+    for (const [key, pending] of this.pending) {
+      if (pending.absoluteTimeoutMs !== void 0 && now - pending.startedAt > pending.absoluteTimeoutMs) {
+        this.pending.delete(key);
+        clearTimeout(pending.timer);
+        pending.reject(
+          new Error(
+            `JSON-RPC request exceeded absolute timeout after ${pending.absoluteTimeoutMs}ms: ${pending.method}`
+          )
+        );
+        continue;
+      }
+      if (pending.idleTimeoutMs !== void 0) {
+        clearTimeout(pending.timer);
+        this.armIdleTimer(key, pending);
+      }
+    }
+  }
   handleResponse(message) {
     const key = String(message.id);
     const pending = this.pending.get(key);
@@ -1146,7 +1316,8 @@ var JsonRpcConnection = class {
 };
 
 // src/adapters/acp/acp-transport.ts
-var PROMPT_TIMEOUT_MS = 30 * 60 * 1e3;
+var TURN_IDLE_TIMEOUT_MS = 30 * 60 * 1e3;
+var TURN_ABSOLUTE_TIMEOUT_MS = 24 * 60 * 60 * 1e3;
 var KILL_GRACE_MS = 2e3;
 var PERMISSION_KINDS = ["allow_once", "allow_always", "reject_once", "reject_always"];
 var isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1285,7 +1456,7 @@ var AcpTransport = class {
     const raw = await this.connection.request(
       "session/load",
       { sessionId, cwd, mcpServers: [] },
-      30 * 60 * 1e3
+      { idleTimeoutMs: TURN_IDLE_TIMEOUT_MS, absoluteTimeoutMs: TURN_ABSOLUTE_TIMEOUT_MS }
     );
     const result = isRecord2(raw) ? raw : {};
     return {
@@ -1302,7 +1473,7 @@ var AcpTransport = class {
     const raw = await this.connection.request(
       "session/prompt",
       { sessionId, prompt: parts },
-      PROMPT_TIMEOUT_MS
+      { idleTimeoutMs: TURN_IDLE_TIMEOUT_MS, absoluteTimeoutMs: TURN_ABSOLUTE_TIMEOUT_MS }
     );
     return { stopReason: asString(isRecord2(raw) ? raw.stopReason : void 0) ?? "unknown" };
   }
@@ -1474,6 +1645,7 @@ var vscode4 = __toESM(require("vscode"));
 var EditorContextTracker = class {
   snapshot;
   disposables = [];
+  listeners = [];
   constructor() {
     const active = vscode4.window.activeTextEditor;
     if (active) {
@@ -1483,6 +1655,7 @@ var EditorContextTracker = class {
       vscode4.window.onDidChangeActiveTextEditor((editor) => {
         if (editor && editor.document.uri.scheme === "file") {
           this.capture(editor);
+          this.emit();
         }
       }),
       vscode4.window.onDidChangeTextEditorSelection((event) => {
@@ -1505,11 +1678,24 @@ var EditorContextTracker = class {
             ...sameFile && previous?.selection ? { selection: previous.selection } : {}
           };
         }
+        this.emit();
       })
     );
   }
   current() {
     return this.snapshot;
+  }
+  onChange(listener) {
+    this.listeners.push(listener);
+    return { dispose: () => {
+      const i = this.listeners.indexOf(listener);
+      if (i >= 0) this.listeners.splice(i, 1);
+    } };
+  }
+  emit() {
+    for (const listener of this.listeners) {
+      listener(this.snapshot);
+    }
   }
   capture(editor) {
     this.snapshot = {
@@ -1582,7 +1768,7 @@ function buildEditorContext(snapshot, options) {
 }
 
 // src/extension.ts
-var config = () => vscode5.workspace.getConfiguration("acpPro");
+var config = () => vscode5.workspace.getConfiguration("aacp");
 var createLogger = (channel) => ({
   info: (message, data) => channel.appendLine(`[info] ${message}${data ? ` ${JSON.stringify(data)}` : ""}`),
   warn: (message, data) => channel.appendLine(`[warn] ${message}${data ? ` ${JSON.stringify(data)}` : ""}`),
@@ -1603,7 +1789,7 @@ var resolveAgentCommand = (configured) => {
   }
   return configured || "opencode";
 };
-var ARCHIVED_KEY = "acpPro.archived";
+var ARCHIVED_KEY = "aacp.archived";
 var loadArchived = (context) => new Set(context.workspaceState.get(ARCHIVED_KEY) ?? []);
 var saveArchived = async (context, archived) => {
   await context.workspaceState.update(ARCHIVED_KEY, [...archived]);
@@ -1665,11 +1851,19 @@ async function activate(context) {
     registry,
     transport,
     logger,
-    maxLiveSessions: config().get("maxLiveSessions", 5),
     autoApprove: () => config().get("autoApprovePermissions", true)
   });
   const tracker = new EditorContextTracker();
   context.subscriptions.push(tracker);
+  const editorStatusFor = () => {
+    const snapshot = tracker.current();
+    if (snapshot === void 0) {
+      return null;
+    }
+    const relative2 = vscode5.workspace.asRelativePath(snapshot.uri.fsPath, false);
+    const openFiles = vscode5.window.visibleTextEditors.filter((editor) => editor.document.uri.scheme === "file").length;
+    return { path: relative2 || snapshot.uri.fsPath, line: snapshot.line, openFiles };
+  };
   const editorContext = () => buildEditorContext(tracker.current(), {
     mode: config().get("editorContext", "auto"),
     maxFiles: 5
@@ -1678,7 +1872,7 @@ async function activate(context) {
   const providers = [];
   const status = vscode5.window.createStatusBarItem(vscode5.StatusBarAlignment.Right, 100);
   status.text = "$(comment-discussion) ACP Pro";
-  status.command = "acpPro.openTab";
+  status.command = "aacp.openTab";
   status.show();
   context.subscriptions.push(status);
   const refreshTrees = () => {
@@ -1686,6 +1880,13 @@ async function activate(context) {
       provider.refresh();
     }
   };
+  const pushEditorStatus = () => {
+    const status2 = editorStatusFor();
+    for (const tab of tabs.list()) {
+      tab.setEditorStatus(status2);
+    }
+  };
+  context.subscriptions.push(tracker.onChange(pushEditorStatus));
   const newTab = async () => {
     await tabs.openWithNewSession();
     refreshTrees();
@@ -1744,6 +1945,61 @@ async function activate(context) {
     }
     refreshTrees();
   };
+  const statusTooltip = () => {
+    const md = new vscode5.MarkdownString();
+    md.supportThemeIcons = true;
+    md.isTrusted = true;
+    const focusedTab = tabs.focused() ?? tabs.list()[0];
+    const sessionId = focusedTab?.boundSession;
+    const session = sessionId ? registry.getSession(sessionId) : void 0;
+    if (session === void 0) {
+      md.appendMarkdown("**Autocondat ACP Client Pro**\n\nNo active session.");
+      return md;
+    }
+    const title = session.customTitle?.trim() || session.title?.trim() || String(session.id).slice(0, 12);
+    md.appendMarkdown(`**${title}**
+
+`);
+    md.appendMarkdown(`- Agent: \`${session.agentName}\`
+`);
+    md.appendMarkdown(`- Session: \`${session.id}\`
+`);
+    md.appendMarkdown(`- Workspace: \`${session.cwd}\`
+`);
+    if (session.usage !== void 0) {
+      const used = session.usage.used >= 1e3 ? `${(session.usage.used / 1e3).toFixed(1)}K` : String(session.usage.used);
+      const size = session.usage.size >= 1e3 ? `${(session.usage.size / 1e3).toFixed(1)}K` : String(session.usage.size);
+      const pct = session.usage.size > 0 ? Math.round(session.usage.used / session.usage.size * 100) : 0;
+      md.appendMarkdown(`- Context: ${used} / ${size} (${pct}%)`);
+      if (typeof session.usage.cost === "number") {
+        md.appendMarkdown(` \xB7 $${session.usage.cost.toFixed(3)}`);
+      }
+      md.appendMarkdown("\n");
+    }
+    const model = session.config.find((option) => option.category === "model")?.currentValue;
+    if (model) {
+      md.appendMarkdown(`- Model: \`${model}\`
+`);
+    }
+    md.appendMarkdown(`- Tabs open: ${tabs.tabCount}`);
+    return md;
+  };
+  const exportTab = async (tab) => {
+    const title = tab.boundSession ? String(tab.boundSession).slice(0, 12) : "session";
+    const uri = await vscode5.window.showSaveDialog({
+      defaultUri: vscode5.Uri.file(`${workspaceCwd()}/aacp-transcript-${title}.md`),
+      filters: { "Markdown": ["md"], "JSON Lines": ["jsonl"] }
+    });
+    if (!uri) {
+      return;
+    }
+    try {
+      await vscode5.workspace.fs.writeFile(uri, Buffer.from(tab.exportTranscript(), "utf8"));
+      void vscode5.window.showInformationMessage(`AACP: transcript exported to ${uri.fsPath}`);
+    } catch (error) {
+      void vscode5.window.showErrorMessage(`AACP: export failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const callbacks = {
     onPickFiles: attachTo,
     onShowSessions: showSessions,
@@ -1760,7 +2016,8 @@ async function activate(context) {
         each.refreshPermissions();
       }
     },
-    onNewTab: newTab
+    onNewTab: newTab,
+    onExport: exportTab
   };
   tabs = new TabManager({
     context,
@@ -1771,10 +2028,13 @@ async function activate(context) {
     editorContext,
     autoApprove: () => config().get("autoApprovePermissions", true),
     maxFiles: 5,
+    maxConcurrentTabs: config().get("maxConcurrentTabs", 5),
     cwd: workspaceCwd,
+    currentEditorStatus: editorStatusFor,
     callbacks,
     onTabsChanged: () => {
-      status.text = tabs.tabCount > 0 ? `$(comment-discussion) ACP Pro (${tabs.tabCount})` : "$(comment-discussion) ACP Pro";
+      status.text = tabs.tabCount > 0 ? `$(comment-discussion) AACP (${tabs.tabCount})` : "$(comment-discussion) AACP";
+      status.tooltip = statusTooltip();
       refreshTrees();
     },
     onTitlesChanged: () => refreshTrees()
@@ -1788,10 +2048,10 @@ async function activate(context) {
     activeWindowDays: config().get("activeSessionWindowDays", 7)
   };
   const viewIds = [
-    ["active", "acpPro.sessions"],
-    ["historic", "acpPro.historic"],
-    ["orchestrator", "acpPro.orchestrator"],
-    ["workflows", "acpPro.workflows"]
+    ["active", "aacp.sessions"],
+    ["historic", "aacp.historic"],
+    ["orchestrator", "aacp.orchestrator"],
+    ["workflows", "aacp.workflows"]
   ];
   context.subscriptions.push(
     ...viewIds.map(([kind, viewId]) => {
@@ -1802,7 +2062,7 @@ async function activate(context) {
     { dispose: () => void host.dispose() },
     { dispose: () => tabs.dispose() },
     ...providers,
-    vscode5.commands.registerCommand("acpPro.openTab", async () => {
+    vscode5.commands.registerCommand("aacp.openTab", async () => {
       const existing = tabs.list()[0];
       if (existing) {
         existing.reveal();
@@ -1810,8 +2070,8 @@ async function activate(context) {
         await newTab();
       }
     }),
-    vscode5.commands.registerCommand("acpPro.newTab", newTab),
-    vscode5.commands.registerCommand("acpPro.openSession", async () => {
+    vscode5.commands.registerCommand("aacp.newTab", newTab),
+    vscode5.commands.registerCommand("aacp.openSession", async () => {
       const focused = tabs.focused() ?? tabs.list()[0];
       if (focused) {
         await showSessions(focused);
@@ -1819,22 +2079,22 @@ async function activate(context) {
         await newTab();
       }
     }),
-    vscode5.commands.registerCommand("acpPro.openSessionById", openSessionById),
-    vscode5.commands.registerCommand("acpPro.renameSession", async () => {
+    vscode5.commands.registerCommand("aacp.openSessionById", openSessionById),
+    vscode5.commands.registerCommand("aacp.renameSession", async () => {
       const tab = tabs.focused() ?? tabs.list()[0];
       const sessionId = tab?.boundSession;
       if (sessionId) {
         await renameById(String(sessionId));
       }
     }),
-    vscode5.commands.registerCommand("acpPro.renameTreeSession", async (arg) => {
+    vscode5.commands.registerCommand("aacp.renameTreeSession", async (arg) => {
       const sessionId = typeof arg === "string" ? arg : arg?.sessionId;
       if (sessionId) {
         await renameById(sessionId);
       }
     }),
-    vscode5.commands.registerCommand("acpPro.refreshSessions", refreshTrees),
-    vscode5.commands.registerCommand("acpPro.archiveSession", async (arg) => {
+    vscode5.commands.registerCommand("aacp.refreshSessions", refreshTrees),
+    vscode5.commands.registerCommand("aacp.archiveSession", async (arg) => {
       const sessionId = typeof arg === "string" ? arg : arg?.sessionId;
       if (!sessionId) {
         return;
@@ -1844,7 +2104,7 @@ async function activate(context) {
       await saveArchived(context, archived);
       refreshTrees();
     }),
-    vscode5.commands.registerCommand("acpPro.unarchiveSession", async (arg) => {
+    vscode5.commands.registerCommand("aacp.unarchiveSession", async (arg) => {
       const sessionId = typeof arg === "string" ? arg : arg?.sessionId;
       if (!sessionId) {
         return;
@@ -1854,20 +2114,28 @@ async function activate(context) {
       await saveArchived(context, archived);
       refreshTrees();
     }),
-    vscode5.commands.registerCommand("acpPro.attachFiles", async () => {
+    vscode5.commands.registerCommand("aacp.attachFiles", async () => {
       const tab = tabs.focused() ?? tabs.list()[0];
       if (tab) {
         await attachTo(tab);
       }
     }),
-    vscode5.commands.registerCommand("acpPro.togglePermissions", async () => {
+    vscode5.commands.registerCommand("aacp.togglePermissions", async () => {
       const current = config().get("autoApprovePermissions", true);
       await config().update("autoApprovePermissions", !current, vscode5.ConfigurationTarget.Global);
       for (const tab of tabs.list()) {
         tab.refreshPermissions();
       }
     }),
-    vscode5.commands.registerCommand("acpPro.showTraffic", () => channel.show())
+    vscode5.commands.registerCommand("aacp.showTraffic", () => channel.show()),
+    vscode5.commands.registerCommand("aacp.exportTranscript", async () => {
+      const tab = tabs.focused() ?? tabs.list()[0];
+      if (!tab) {
+        void vscode5.window.showWarningMessage("AACP: no chat tab to export.");
+        return;
+      }
+      await exportTab(tab);
+    })
   );
   try {
     const started = await host.start();
@@ -1887,6 +2155,7 @@ async function activate(context) {
       void vscode5.window.showWarningMessage("ACP Pro: could not reopen previous tabs.");
     }
     refreshTrees();
+    pushEditorStatus();
   }
 }
 function deactivate() {

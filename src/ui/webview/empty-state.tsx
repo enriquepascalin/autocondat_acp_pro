@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * Transient state shown only while a tab is being bound to its session.
  * A tab is never born without a session, so this has no actions: it exists

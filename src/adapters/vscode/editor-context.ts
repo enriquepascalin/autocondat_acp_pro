@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { PromptPart } from '../../ports/agent-transport';
@@ -20,6 +25,7 @@ export interface EditorSnapshot {
 export class EditorContextTracker implements vscode.Disposable {
   private snapshot: EditorSnapshot | undefined;
   private readonly disposables: vscode.Disposable[] = [];
+  private readonly listeners: ((snapshot: EditorSnapshot | undefined) => void)[] = [];
 
   constructor() {
     const active = vscode.window.activeTextEditor;
@@ -30,6 +36,7 @@ export class EditorContextTracker implements vscode.Disposable {
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         if (editor && editor.document.uri.scheme === 'file') {
           this.capture(editor);
+          this.emit();
         }
       }),
       vscode.window.onDidChangeTextEditorSelection((event) => {
@@ -52,12 +59,24 @@ export class EditorContextTracker implements vscode.Disposable {
             ...(sameFile && previous?.selection ? { selection: previous.selection } : {}),
           };
         }
+        this.emit();
       }),
     );
   }
 
   current(): EditorSnapshot | undefined {
     return this.snapshot;
+  }
+
+  onChange(listener: (snapshot: EditorSnapshot | undefined) => void): vscode.Disposable {
+    this.listeners.push(listener);
+    return { dispose: () => { const i = this.listeners.indexOf(listener); if (i >= 0) this.listeners.splice(i, 1); } };
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) {
+      listener(this.snapshot);
+    }
   }
 
   private capture(editor: vscode.TextEditor): void {

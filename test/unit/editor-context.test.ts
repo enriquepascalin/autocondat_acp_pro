@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import { describe, expect, it } from 'vitest';
 import { buildEditorContext, type EditorSnapshot } from '../../src/adapters/vscode/editor-context';
 import * as vscode from 'vscode';

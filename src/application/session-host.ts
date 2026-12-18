@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type { SessionId } from '../domain/ids';
 import { asSessionId } from '../domain/ids';
 import type { SessionNotification } from '../domain/notification';
@@ -19,7 +24,6 @@ export interface SessionHostOptions {
   readonly registry: SessionRegistry;
   readonly transport: AgentTransport;
   readonly logger: Logger;
-  readonly maxLiveSessions: number;
   readonly autoApprove: () => boolean;
 }
 
@@ -28,9 +32,7 @@ export interface SessionsSource {
   listSessions(cwd: string): Promise<readonly ListedSession[]>;
 }
 
-export interface StartResult extends InitializeResult {
-  readonly liveSessions: number;
-}
+export interface StartResult extends InitializeResult {}
 
 const toConfigOptions = (raw: readonly RawSessionConfigOption[]): readonly ConfigOption[] =>
   raw.map((option) => ({
@@ -83,12 +85,11 @@ export class SessionHost implements SessionsSource {
     this.agentName = info.agentName || this.agentName;
     this.started = true;
     this.options.logger.info('agent ready', { agent: info.agentName, version: info.agentVersion });
-    return { ...info, liveSessions: this.options.registry.sessionCount };
+    return { ...info };
   }
 
   async createSession(cwd: string): Promise<SessionState> {
     this.assertStarted();
-    this.assertCapacity();
     const created = await this.options.transport.newSession(cwd);
     const state = toSessionState(this.agentName, cwd, created);
     this.options.registry.openSession(state);
@@ -101,7 +102,6 @@ export class SessionHost implements SessionsSource {
     if (existing) {
       return existing;
     }
-    this.assertCapacity();
     const loaded = await this.options.transport.loadSession(sessionId, cwd);
     const state = toSessionState(this.agentName, cwd, loaded);
     this.options.registry.openSession(state);
@@ -128,12 +128,52 @@ export class SessionHost implements SessionsSource {
   }
 
   async setConfigOption(sessionId: SessionId, configId: string, value: string): Promise<readonly ConfigOption[]> {
-    const raw = await this.options.transport.setConfigOption(sessionId, configId, value);
-    const config = toConfigOptions(raw);
-    if (config.length > 0) {
-      this.options.registry.updateSession(sessionId, { config });
+    try {
+      const raw = await this.options.transport.setConfigOption(sessionId, configId, value);
+      const config = toConfigOptions(raw);
+      if (config.length > 0) {
+        this.options.registry.updateSession(sessionId, { config });
+      }
+      return config;
+    } catch (error) {
+      // The agent can advertise a model value it then refuses (for example the
+      // free `opencode/x` twin of the paid `opencode-go/x`). Recover once by
+      // matching the same model id under another provider.
+      const corrected = this.correctValue(sessionId, configId, value);
+      if (corrected === undefined) {
+        throw error;
+      }
+      this.options.logger.warn('config value rejected, retrying with corrected provider', {
+        configId,
+        requested: value,
+        corrected,
+      });
+      const raw = await this.options.transport.setConfigOption(sessionId, configId, corrected);
+      const config = toConfigOptions(raw);
+      if (config.length > 0) {
+        this.options.registry.updateSession(sessionId, { config });
+      }
+      return config;
     }
-    return config;
+  }
+
+  /** Find an advertised value that differs only by its provider prefix. */
+  private correctValue(sessionId: SessionId, configId: string, requested: string): string | undefined {
+    const session = this.options.registry.getSession(sessionId);
+    const option = session?.config.find((candidate) => candidate.id === configId);
+    if (option === undefined) {
+      return undefined;
+    }
+    const separator = requested.indexOf('/');
+    if (separator < 0) {
+      return undefined;
+    }
+    const modelId = requested.slice(separator + 1);
+    const match = option.values.find((candidate) => {
+      const candidateSeparator = candidate.value.indexOf('/');
+      return candidateSeparator > 0 && candidate.value.slice(candidateSeparator + 1) === modelId;
+    });
+    return match?.value;
   }
 
   onPermissionRequest(handler: (request: PermissionRequest) => void): void {
@@ -159,6 +199,18 @@ export class SessionHost implements SessionsSource {
     if (typed?.sessionUpdate === 'config_option_update' && Array.isArray(typed.configOptions)) {
       this.options.registry.updateSession(id, { config: toConfigOptions(typed.configOptions) });
     }
+    if (typed?.sessionUpdate === 'usage_update') {
+      const usageUpdate = update as { used?: number; size?: number; cost?: number };
+      if (typeof usageUpdate.used === 'number' && typeof usageUpdate.size === 'number') {
+        this.options.registry.updateSession(id, {
+          usage: {
+            used: usageUpdate.used,
+            size: usageUpdate.size,
+            ...(typeof usageUpdate.cost === 'number' ? { cost: usageUpdate.cost } : {}),
+          },
+        });
+      }
+    }
 
     const notification: SessionNotification = {
       sessionId: id,
@@ -177,11 +229,4 @@ export class SessionHost implements SessionsSource {
     }
   }
 
-  private assertCapacity(): void {
-    if (this.options.registry.sessionCount >= this.options.maxLiveSessions) {
-      throw new Error(
-        `Live session limit reached (${this.options.maxLiveSessions}). Close a tab or raise acpPro.maxLiveSessions.`,
-      );
-    }
-  }
 }

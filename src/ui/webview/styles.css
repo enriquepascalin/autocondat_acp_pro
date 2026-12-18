@@ -462,3 +462,131 @@ button.primary:hover:not(:disabled) {
     max-width: 150px;
   }
 }
+
+/* --- Markdown rendering --- */
+.markdown { word-wrap: break-word; overflow-wrap: break-word; }
+.markdown p { margin: 0 0 0.6em; }
+.markdown p:last-child { margin-bottom: 0; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 {
+  margin: 0.9em 0 0.4em;
+  line-height: 1.25;
+  font-weight: 600;
+}
+.markdown h1 { font-size: 1.4em; }
+.markdown h2 { font-size: 1.25em; }
+.markdown h3 { font-size: 1.1em; }
+.markdown ul, .markdown ol { margin: 0.3em 0 0.6em; padding-left: 1.5em; }
+.markdown li { margin: 0.15em 0; }
+.markdown code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  background: var(--vscode-textCodeBlock-background, rgba(128,128,128,0.15));
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  font-size: 0.92em;
+}
+.markdown pre {
+  background: var(--vscode-textCodeBlock-background, rgba(128,128,128,0.12));
+  border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.3));
+  border-radius: 4px;
+  padding: 0.6em 0.8em;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+.markdown pre code { background: none; padding: 0; border-radius: 0; }
+.markdown a { color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none; }
+.markdown a:hover { text-decoration: underline; }
+.markdown blockquote {
+  border-left: 3px solid var(--vscode-focusBorder, rgba(128,128,128,0.5));
+  margin: 0.4em 0;
+  padding: 0.1em 0 0.1em 0.8em;
+  opacity: 0.85;
+}
+.markdown hr { border: 0; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.3)); margin: 0.8em 0; }
+.markdown table { border-collapse: collapse; margin: 0.5em 0; font-size: 0.95em; }
+.markdown th, .markdown td { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.3)); padding: 0.3em 0.6em; }
+.markdown th { background: var(--vscode-editorWidget-background, rgba(128,128,128,0.1)); }
+.markdown img { max-width: 100%; }
+
+.plain { white-space: pre-wrap; word-break: break-word; }
+
+/* --- Slash command autocomplete --- */
+.slash-popup {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 4px;
+  border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.3));
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, rgba(40,40,40,0.9));
+  max-height: 200px;
+  overflow-y: auto;
+}
+.slash-popup li { margin: 0; }
+.slash-popup button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--vscode-foreground, #eee);
+  cursor: pointer;
+  text-align: left;
+  border-radius: 4px;
+}
+.slash-popup button:hover, .slash-popup button:focus { background: var(--vscode-list-hoverBackground, rgba(255,255,255,0.08)); }
+.slash-name { font-family: var(--vscode-editor-font-family, monospace); white-space: nowrap; }
+.slash-desc { font-size: 0.85em; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage { opacity: 0.7; white-space: nowrap; }
+
+/* --- Mermaid diagrams --- */
+.mermaid { margin: 0.6em 0; overflow-x: auto; }
+.mermaid svg { max-width: 100%; height: auto; }
+
+/* --- Status footer --- */
+.app-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 12px;
+  border-top: 1px solid var(--vscode-widget-border, transparent);
+  background: var(--vscode-statusBar-background, var(--vscode-sideBarSectionHeader-background, transparent));
+  color: var(--vscode-descriptionForeground);
+  font-size: 11px;
+  flex: 0 0 auto;
+  min-height: 20px;
+}
+.footer-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.footer-spacer { flex: 1; }
+
+/* --- Resizable composer --- */
+.composer-resize {
+  flex: 0 0 auto;
+  height: 6px;
+  cursor: ns-resize;
+  border-top: 1px solid var(--vscode-widget-border, transparent);
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.composer-resize:hover, .composer-resize:active {
+  background: var(--vscode-focusBorder, rgba(128,128,128,0.35));
+}
+.composer-wrap {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.composer-wrap .composer { flex: 1 1 auto; min-height: 0; }
+
+/* --- Tool call summary + thoughts --- */
+.tool-summary summary { display: flex; gap: 8px; align-items: baseline; cursor: pointer; font-size: 0.82em; opacity: 0.75; user-select: none; padding: 2px 0; }
+.tool-summary summary:hover { opacity: 1; }
+.tool-summary-count { font-weight: 600; }
+.tool-summary-detail { opacity: 0.7; }
+.tool-summary .tool-calls { margin-top: 4px; }
+.thoughts { margin: 4px 0; }
+.thought summary { cursor: pointer; font-size: 0.82em; opacity: 0.7; user-select: none; }
+.thought summary:hover { opacity: 1; }
+.thought-body { font-size: 0.85em; opacity: 0.8; white-space: pre-wrap; word-break: break-word; padding: 4px 8px; border-left: 2px solid var(--vscode-panel-border, rgba(128,128,128,0.3)); margin: 2px 0 4px; font-style: italic; }
+.plan-banner { padding: 6px 10px; margin-bottom: 6px; border: 1px solid var(--vscode-inputValidation-warningBorder, rgba(200,160,0,0.5)); background: var(--vscode-inputValidation-warningBackground, rgba(80,60,0,0.25)); border-radius: 4px; font-size: 0.85em; }

@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { describe, expect, it, vi } from 'vitest';
 import { JsonRpcConnection } from '../../src/adapters/acp/jsonrpc';
 
 interface SentMessage {
@@ -149,5 +154,61 @@ describe('JsonRpcConnection', () => {
     connection.handleLine(JSON.stringify({ jsonrpc: '2.0', id: request?.id, result: 'ok' }));
 
     await expect(pending).resolves.toBe('ok');
+  });
+
+  it('re-arms an idle deadline on incoming frames', async () => {
+    vi.useFakeTimers();
+    try {
+      const { connection } = createHarness();
+      const request = connection.request('session/prompt', {}, {
+        idleTimeoutMs: 1000,
+        absoluteTimeoutMs: 60_000,
+      });
+      let settled = false;
+      request.then(
+        () => { settled = true; },
+        () => { settled = true; },
+      );
+
+      // 5 frames × 600ms = 3000ms of wall clock, well past the 1000ms idle
+      // deadline, but each frame re-arms it.
+      for (let i = 0; i < 5; i += 1) {
+        await vi.advanceTimersByTimeAsync(600);
+        connection.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {} }));
+      }
+
+      expect(settled).toBe(false);
+
+      // Stop feeding: the idle timer fires.
+      await vi.advanceTimersByTimeAsync(1100);
+      await expect(request).rejects.toThrow('idle-timed out after 1000ms: session/prompt');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('enforces the absolute deadline regardless of activity', async () => {
+    vi.useFakeTimers();
+    try {
+      const { connection } = createHarness();
+      const request = connection.request('session/prompt', {}, {
+        idleTimeoutMs: 1000,
+        absoluteTimeoutMs: 2000,
+      });
+      // Attach the assertion before advancing, so the rejection is never
+      // unhandled while the timers run.
+      const failure = expect(request).rejects.toThrow(
+        'exceeded absolute timeout after 2000ms: session/prompt',
+      );
+
+      for (let i = 0; i < 10; i += 1) {
+        await vi.advanceTimersByTimeAsync(300);
+        connection.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {} }));
+      }
+
+      await failure;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

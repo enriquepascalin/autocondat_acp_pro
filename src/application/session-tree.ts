@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import * as vscode from 'vscode';
 import type { SessionId } from '../domain/ids';
 import type { SessionsSource } from './session-host';
@@ -46,13 +51,13 @@ class SessionItem extends vscode.TreeItem {
     super(label, vscode.TreeItemCollapsibleState.None);
     this.description = description;
     this.tooltip = `${sessionId}\n${description}`;
-    this.contextValue = archived ? 'acpPro.archived' : 'acpPro.session';
+    this.contextValue = archived ? 'aacp.archived' : 'aacp.session';
     this.iconPath = new vscode.ThemeIcon(
       archived ? 'archive' : 'circle-filled',
       archived ? undefined : new vscode.ThemeColor('testing.iconPassed'),
     );
     this.command = {
-      command: 'acpPro.openSessionById',
+      command: 'aacp.openSessionById',
       title: 'Open session in a tab',
       arguments: [sessionId],
     };
@@ -62,7 +67,7 @@ class SessionItem extends vscode.TreeItem {
 class PlaceholderItem extends vscode.TreeItem {
   constructor(label: string) {
     super(label, vscode.TreeItemCollapsibleState.None);
-    this.contextValue = 'acpPro.placeholder';
+    this.contextValue = 'aacp.placeholder';
     this.iconPath = new vscode.ThemeIcon('info');
   }
 }

@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /* Minimal VS Code API surface used by the extension. Test-only. */
 
 type Handler = (message: unknown) => void;
@@ -136,6 +141,16 @@ export class Range {
     readonly endLine: number,
     readonly endCharacter: number,
   ) {}
+}
+
+export class MarkdownString {
+  supportThemeIcons = false;
+  isTrusted = false;
+  private readonly parts: string[] = [];
+  appendMarkdown(value: string): this {
+    this.parts.push(value);
+    return this;
+  }
 }
 
 export class ThemeIcon {}

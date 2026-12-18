@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 Enrique Pascalin <enrique.pascalin@proton.me>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * Minimal newline-delimited JSON-RPC 2.0 connection.
  *
@@ -13,11 +18,33 @@ export interface JsonRpcWriter {
 
 type JsonRpcId = string | number;
 
+/**
+ * Deadline configuration for a request.
+ *
+ * A plain number is the legacy one-shot timeout (unchanged). The object form
+ * enables an idle-based deadline for long-running turns: the timer is re-armed
+ * on every incoming frame, so a turn that streams `session/update` for hours
+ * stays alive while a genuinely stalled agent is rejected.
+ */
+export type RequestTimeout =
+  | number
+  | {
+      /** One-shot deadline from send time (legacy behaviour). */
+      readonly timeoutMs?: number;
+      /** Re-arm on every incoming frame. */
+      readonly idleTimeoutMs?: number;
+      /** Hard ceiling regardless of activity. */
+      readonly absoluteTimeoutMs?: number;
+    };
+
 interface PendingRequest {
   readonly method: string;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout>;
+  readonly startedAt: number;
+  readonly idleTimeoutMs?: number;
+  readonly absoluteTimeoutMs?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -70,29 +97,39 @@ export class JsonRpcConnection {
    * Each request gets its own timer so a slow call (for example a long
    * `session/prompt`) cannot be killed by an unrelated request's deadline.
    */
-  request<T>(method: string, params: unknown, timeoutMs = 120_000): Promise<T> {
+  request<T>(method: string, params: unknown, timeout: RequestTimeout = 120_000): Promise<T> {
     if (this.closed) {
       return Promise.reject(
         new Error(`JSON-RPC connection is closed: ${this.closeReason ?? 'unknown reason'}`),
       );
     }
 
+    const options = typeof timeout === 'number' ? { timeoutMs: timeout } : timeout;
+    const timeoutMs = options.timeoutMs ?? 120_000;
+    const idleTimeoutMs = options.idleTimeoutMs;
+    const absoluteTimeoutMs = options.absoluteTimeoutMs;
+
     return new Promise<T>((resolve, reject) => {
       const id = this.nextId++;
       const key = String(id);
-      const timer = setTimeout(() => {
-        if (!this.pending.delete(key)) {
-          return;
-        }
-        reject(new Error(`JSON-RPC request timed out after ${timeoutMs}ms: ${method}`));
-      }, timeoutMs);
 
-      this.pending.set(key, {
+      const pending: PendingRequest = {
         method,
         resolve: (result) => resolve(result as T),
         reject,
-        timer,
-      });
+        timer: undefined as unknown as ReturnType<typeof setTimeout>,
+        startedAt: Date.now(),
+        ...(idleTimeoutMs !== undefined ? { idleTimeoutMs } : {}),
+        ...(absoluteTimeoutMs !== undefined ? { absoluteTimeoutMs } : {}),
+      };
+
+      this.pending.set(key, pending);
+
+      if (idleTimeoutMs !== undefined) {
+        this.armIdleTimer(key, pending);
+      } else {
+        this.armTimer(key, pending, timeoutMs);
+      }
 
       this.send({ jsonrpc: '2.0', id, method, params });
     });
@@ -121,6 +158,10 @@ export class JsonRpcConnection {
 
   /** Feed one incoming line (without its terminator). Never throws. */
   handleLine(line: string): void {
+    // Any inbound frame proves the peer is alive: re-arm idle timers and
+    // enforce absolute deadlines before doing anything else.
+    this.touch();
+
     const trimmed = line.trim();
     if (trimmed.length === 0) {
       return;
@@ -188,6 +229,57 @@ export class JsonRpcConnection {
       this.writer.write(JSON.stringify(message));
     } catch (error) {
       this.close(`write failed: ${describeError(error)}`);
+    }
+  }
+
+  private armTimer(key: string, pending: PendingRequest, timeoutMs: number): void {
+    pending.timer = setTimeout(() => {
+      if (!this.pending.delete(key)) {
+        return;
+      }
+      pending.reject(new Error(`JSON-RPC request timed out after ${timeoutMs}ms: ${pending.method}`));
+    }, timeoutMs);
+  }
+
+  private armIdleTimer(key: string, pending: PendingRequest): void {
+    const idleTimeoutMs = pending.idleTimeoutMs ?? 120_000;
+    pending.timer = setTimeout(() => {
+      if (!this.pending.delete(key)) {
+        return;
+      }
+      pending.reject(
+        new Error(`JSON-RPC request idle-timed out after ${idleTimeoutMs}ms: ${pending.method}`),
+      );
+    }, idleTimeoutMs);
+  }
+
+  /**
+   * Called on every inbound frame: reject any request that has exceeded its
+   * absolute deadline, and re-arm the idle timer of the rest.
+   */
+  private touch(): void {
+    if (this.pending.size === 0) {
+      return;
+    }
+    const now = Date.now();
+    for (const [key, pending] of this.pending) {
+      if (
+        pending.absoluteTimeoutMs !== undefined &&
+        now - pending.startedAt > pending.absoluteTimeoutMs
+      ) {
+        this.pending.delete(key);
+        clearTimeout(pending.timer);
+        pending.reject(
+          new Error(
+            `JSON-RPC request exceeded absolute timeout after ${pending.absoluteTimeoutMs}ms: ${pending.method}`,
+          ),
+        );
+        continue;
+      }
+      if (pending.idleTimeoutMs !== undefined) {
+        clearTimeout(pending.timer);
+        this.armIdleTimer(key, pending);
+      }
     }
   }
 
